@@ -1,0 +1,249 @@
+Build an Admin Portal (Open-Source Stack Only)
+Goal
+
+Create a production-ready Admin Portal to monitor:
+
+Shops online/offline with last-seen timestamps
+
+Real-time stock levels (per shop & product)
+
+Sales dashboard with drill-downs
+
+Reports (daily/weekly/monthly) with CSV export
+
+Zero paid libs
+
+Tech Stack (free & popular)
+
+Frontend: React + Vite, TypeScript, TailwindCSS + shadcn/ui (Radix primitives)
+
+Data fetching: React Query (TanStack Query)
+
+Tables: TanStack Table (headless) + shadcn/ui styling
+
+State: Zustand (lightweight global state)
+
+Charts: Recharts
+
+Realtime: Socket.IO client + EventSource (SSE) fallback
+
+Auth: JWT (admin/viewer)
+
+Backend: Node.js + Express, Prisma, PostgreSQL
+
+Jobs: node-cron (daily rollups)
+
+Tests: Vitest (FE), Jest (BE)
+
+Lint/Format: ESLint + Prettier
+
+Data Model (Prisma)
+
+Shop(id, name, address, is_active, created_at, updated_at)
+
+ShopHeartbeat(id, shop_id FK, last_seen_at UTC, ip, app_version)
+
+Product(id, sku, name, category, unit, is_active, created_at)
+
+InventoryBatch(id, shop_id FK, product_id FK, batch_no, qty, expiry_date?, updated_at)
+
+StockLedger(id, shop_id, product_id, delta_qty, reason ENUM['SALE','ADJUSTMENT','RETURN','RECEIVE'], ref_id, created_at)
+
+Sale(id, shop_id, total_amount, payment_mode, created_at)
+
+SaleItem(id, sale_id FK, product_id FK, qty, unit_price, line_total)
+
+User(id, email, password_hash, role ENUM['ADMIN','VIEWER'], created_at)
+
+Indexes:
+ShopHeartbeat(shop_id, last_seen_at DESC) • InventoryBatch(shop_id, product_id) • StockLedger(shop_id, product_id, created_at) • Sale(created_at, shop_id) • SaleItem(sale_id)
+
+Presence Logic
+
+ONLINE if latest last_seen_at >= now() - 60s, else OFFLINE.
+
+Config: HEARTBEAT_WINDOW_SECONDS=60
+
+API (Express)
+
+Auth
+
+POST /api/auth/login → { token }
+
+Shops & Presence
+
+GET /api/shops?status=online|offline&search=&page=&pageSize=
+
+GET /api/shops/:id → details + status + last_seen_at
+
+POST /api/shops/:id/heartbeat (from POS) → upsert heartbeat; emits presence:update
+
+Inventory/Stocks
+
+GET /api/stocks?shop_id=&product_id=&low_stock_only=&page=&pageSize=
+
+GET /api/stocks/:shop_id/:product_id → { available_qty }
+
+POST /api/stocks/adjust → {shop_id, product_id, delta_qty, reason, ref_id}
+
+writes StockLedger, updates InventoryBatch, emits stock:update
+
+Sales
+
+GET /api/sales?from=&to=&shop_id=&page=
+
+GET /api/sales/:id → sale + items
+
+POST /api/sales → create Sale + SaleItems, write stock deltas, emit sales:new & stock:update
+
+Reports
+
+GET /api/reports/overview?range=today|7d|30d|custom&from&to
+
+GET /api/reports/export.csv?type=sales|stock_ledger&from&to&shop_id
+
+Realtime Contract
+
+Socket events:
+
+presence:update → {shop_id, status, last_seen_at}
+
+stock:update → {shop_id, product_id, available_qty}
+
+sales:new → {sale_id, shop_id, total_amount, created_at}
+
+SSE fallback endpoints: /api/stream/presence, /api/stream/stocks
+
+Frontend Pages (shadcn/ui + TanStack Table + Recharts)
+
+Login (card form)
+
+Dashboard
+
+KPI cards: Online Shops, Sales Today, Orders Today, Low-Stock
+
+Recharts area/line for sales trend; bar for top products/shops
+
+Shops
+
+TanStack Table: name, status (badge), last-seen (relative + tooltip absolute), address
+
+Filters: status chip group, search input; live updates via presence:update
+
+Detail drawer: presence history sparkline (Recharts mini line), app_version, IPs
+
+Stocks
+
+Table: shop, product, available_qty, batches (popover), soon-to-expire badge
+
+Filters: low stock toggle; CSV export; stock:update live
+
+Sales
+
+Table: sale_id, shop, created_at, total, payment_mode; row click → drawer with items
+
+Date range (shadcn date picker); quick ranges (Today/7d/30d)
+
+Reports
+
+KPIs + charts, CSV exports
+
+Users
+
+Simple admin (create viewer/admin, reset password)
+
+UI/UX Details
+
+Tailwind + shadcn tokens; dark mode toggle
+
+Accessible components (Radix)
+
+Skeleton loaders and empty states
+
+Toasts on realtime events (e.g., “Stock updated: Paracetamol @ Shop-3”)
+
+Packages
+
+Frontend:
+react react-dom vite typescript
+@tanstack/react-query @tanstack/react-query-devtools
+@tanstack/react-table
+zustand
+recharts
+socket.io-client
+tailwindcss postcss autoprefixer
+class-variance-authority clsx tailwind-merge
+lucide-react
+shadcn/ui (scaffold components)
+
+Backend:
+express cors zod jsonwebtoken bcryptjs
+socket.io
+prisma @prisma/client
+pg
+csv-stringify
+date-fns
+node-cron
+pino pino-pretty
+
+Project Structure
+/backend
+  /src
+    index.ts
+    auth/
+    modules/{shops,stocks,sales,reports}/
+    sockets.ts
+    sse.ts
+    jobs/rollups.ts
+  prisma/schema.prisma
+/frontend
+  src/
+    main.tsx
+    app/routes.tsx
+    components/ui/* (shadcn)
+    components/charts/*
+    features/{shops,stocks,sales,reports,auth}/
+    hooks/useRealtime.ts (Socket.IO + SSE fallback)
+    lib/api.ts (React Query clients)
+    store/* (Zustand)
+    tables/* (TanStack Table configs)
+
+Env (.env)
+DATABASE_URL="postgresql://user:pass@localhost:5432/admin_portal"
+JWT_SECRET="change_me"
+HEARTBEAT_WINDOW_SECONDS=60
+PORT=3001
+VITE_API_BASE="http://localhost:3001/api"
+VITE_REALTIME_URL="http://localhost:3001"
+
+Acceptance Criteria
+
+Presence flips ONLINE/OFFLINE ≤5s after heartbeat changes
+
+Stock table updates in real-time when a sale posts elsewhere
+
+Reports return correct aggregates for Today/7d/30d
+
+CSV exports open in Excel/Sheets
+
+No paid packages; all licenses permissive (MIT/Apache-2)
+
+Seed & Scripts
+
+npm run db:push (Prisma migrate)
+
+npm run seed (demo shops/products/inventory/sales)
+
+npm run dev (concurrently FE+BE)
+
+Include a POS heartbeat simulator that posts every 15s.
+
+Notes for the Generator
+
+Use shadcn/ui to scaffold buttons, inputs, badges, table skeleton, dialog, dropdown, date picker.
+
+Build headless tables with TanStack Table and style via shadcn table primitives.
+
+Implement useRealtime() hook that tries Socket.IO first, falls back to SSE.
+
+Keep components small and testable; zod for request validation on BE.
